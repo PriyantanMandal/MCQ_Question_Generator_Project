@@ -1,128 +1,209 @@
-from flask import Flask, render_template, request, jsonify 
+
+from flask import Flask, render_template, request, jsonify
 import os
-import PyPDF2
 import random
+import PyPDF2
 import nltk
+import spacy
+
 from nltk.tokenize import word_tokenize, sent_tokenize
 from nltk import pos_tag
 from nltk.corpus import wordnet
-import spacy
 
-# Initialize Flask appG
+# -------------------------------
+# Flask App
+# -------------------------------
 app = Flask(__name__)
 
-# Download NLTK resources
-nltk.download("punkt")  #"punkt" is a pre-trained model used by NLTK for sentence tokenization. 
+# -------------------------------
+# Download NLTK Resources
+# -------------------------------
+nltk.download("punkt")
 nltk.download("averaged_perceptron_tagger")
-nltk.download("wordnet")    # to find synonyms/distractors.
+nltk.download("wordnet")
+nltk.download("omw-1.4")
 
-# Load SpaCy model
+# -------------------------------
+# Load SpaCy Model
+# -------------------------------
 nlp = spacy.load("en_core_web_sm")
 
-# Function to extract text from PDF
+
+# -------------------------------
+# Extract text from PDF
+# -------------------------------
 def extract_text_from_pdf(pdf_path):
     text = ""
+
     with open(pdf_path, "rb") as file:
         reader = PyPDF2.PdfReader(file)
+
         for page in reader.pages:
-            text += page.extract_text() + " "
+            page_text = page.extract_text()
+
+            if page_text:
+                text += page_text + " "
+
     return text.strip()
 
-# Function to extract nouns
+
+# -------------------------------
+# Extract nouns
+# -------------------------------
 def extract_nouns(text):
+
     words = word_tokenize(text)
+
     tagged_words = pos_tag(words)
-    nouns = [word for word, pos in tagged_words if pos in ["NN", "NNS", "NNP", "NNPS"]]
+
+    nouns = []
+
+    for word, tag in tagged_words:
+
+        if tag in ["NN", "NNS", "NNP", "NNPS"]:
+
+            if len(word) > 2:
+                nouns.append(word)
+
     return list(set(nouns))
 
-# Function to get similar words (distractors) using WordNet
+
+# -------------------------------
+# Get distractors using WordNet
+# -------------------------------
 def get_distractors(word):
+
     distractors = set()
-    synsets = wordnet.synsets(word, pos=wordnet.NOUN)
-    for syn in synsets:
-        for lemma in syn.lemmas():
-            name = lemma.name().replace("_", " ")
-            if name.lower() != word.lower():
-                distractors.add(name)
+
+    try:
+
+        synsets = wordnet.synsets(word, pos=wordnet.NOUN)
+
+        for syn in synsets:
+
+            for lemma in syn.lemmas():
+
+                distractor = lemma.name().replace("_", " ")
+
+                if distractor.lower() != word.lower():
+                    distractors.add(distractor)
+
+                if len(distractors) >= 3:
+                    break
+
             if len(distractors) >= 3:
                 break
-        if len(distractors) >= 3:
-            break
-    return list(distractors)[:3]
+
+    except Exception as e:
+
+        print("WordNet Error:", e)
+
+    return list(distractors)
 
 
-# Function to generate MCQs
+# -------------------------------
+# Generate MCQs
+# -------------------------------
 def generate_mcqs(text, num_questions):
+
     sentences = sent_tokenize(text)
+
     nouns = extract_nouns(text)
+
     random.shuffle(sentences)
     random.shuffle(nouns)
 
-
     mcqs = []
+
     used_sentences = set()
-    used_nouns = set()
+    used_answers = set()
 
     for sentence in sentences:
+
         if len(mcqs) >= num_questions:
             break
 
         for noun in nouns:
-            if noun in sentence and sentence not in used_sentences and noun not in used_nouns:
-                question = sentence.replace(noun, "____", 1)
+
+            if noun in sentence:
+
+                if sentence in used_sentences:
+                    continue
+
+                if noun in used_answers:
+                    continue
+
                 distractors = get_distractors(noun)
 
                 if len(distractors) < 3:
                     continue
 
-                options = [noun] + distractors
-                options = list(set(options))  # Remove any duplicates
-                if len(options) < 4:
-                    continue
+                options = [noun] + distractors[:3]
+
                 random.shuffle(options)
 
-                mcqs.append({
-                    "question": question,
-                    "options": options,
-                    "answer": noun
-                })
+                question = sentence.replace(noun, "________", 1)
+
+                mcqs.append(
+                    {
+                        "question": question,
+                        "options": options,
+                        "answer": noun,
+                    }
+                )
 
                 used_sentences.add(sentence)
-                used_nouns.add(noun)
+                used_answers.add(noun)
+
                 break
 
     return mcqs
 
-# Flask route for homepage
+
+# -------------------------------
+# Home Page
+# -------------------------------
 @app.route("/")
 def index():
     return render_template("index.html")
 
-# Flask route to handle file upload and MCQ generation
-@app.route("/generate", methods=["POST"])
 
+# -------------------------------
+# Generate MCQs
+# -------------------------------
+@app.route("/generate", methods=["POST"])
 def generate():
+
     if "file" not in request.files:
         return jsonify({"error": "No file uploaded"}), 400
 
     file = request.files["file"]
-    num_questions = int(request.form.get("num_questions", 5))
 
     if file.filename == "":
-        return jsonify({"error": "No selected file"}), 400
+        return jsonify({"error": "No file selected"}), 400
 
-    filepath = os.path.join("uploads", file.filename)
+    num_questions = int(request.form.get("num_questions", 5))
+
+    upload_folder = "uploads"
+
+    os.makedirs(upload_folder, exist_ok=True)
+
+    filepath = os.path.join(upload_folder, file.filename)
+
     file.save(filepath)
 
     text = extract_text_from_pdf(filepath)
+
     mcqs = generate_mcqs(text, num_questions)
 
     return jsonify(mcqs)
 
-if __name__ == "__main__":
-    if not os.path.exists("uploads"):
-        os.makedirs("uploads")
-    app.run(debug=True)
-    
 
-   
+# -------------------------------
+# Run App
+# -------------------------------
+if __name__ == "__main__":
+
+    os.makedirs("uploads", exist_ok=True)
+
+    app.run(debug=True)
