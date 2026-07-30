@@ -10,6 +10,7 @@ from nltk.tokenize import word_tokenize, sent_tokenize
 from nltk import pos_tag
 from nltk.corpus import wordnet
 
+
 # -------------------------------
 # Flask App
 # -------------------------------
